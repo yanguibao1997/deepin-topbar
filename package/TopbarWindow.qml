@@ -49,8 +49,41 @@ Window {
 
     readonly property font systemFont: D.DTK.fontManager.t6
     readonly property string systemFontFamily: systemFont.family
-    readonly property bool lightForeground: Applet.foregroundColor === "#ffffff"
-    readonly property color foreground: Applet.foregroundColor
+
+    // InkField-style adaptive ink (atrium): with wallpaper glass the real
+    // backdrop luminance is known, so pick light/dark ink from it instead of
+    // the config value. Single threshold — the backdrop only moves on a
+    // wallpaper change, so there is nothing to flicker and hysteresis would
+    // just strand the wrong ink inside a dead band; outside Wayland/glass
+    // the config value rules.
+    property bool _inkLight: Applet.foregroundColor === "#ffffff"
+    readonly property bool _inkAdaptive: Applet.waylandSession
+                                         && Applet.glassEffect
+                                         && Applet.glassBridge !== null
+                                         && Applet.glassBridge.available
+    readonly property bool lightForeground: _inkLight
+    property color foreground: _inkAdaptive
+                               ? (_inkLight ? "#ffffff" : "#101010")
+                               : Applet.foregroundColor
+    Behavior on foreground {
+        ColorAnimation { duration: 150 }
+    }
+
+    function _updateInk() {
+        if (!_inkAdaptive) {
+            _inkLight = Applet.foregroundColor === "#ffffff"
+            return
+        }
+        // judge the backdrop AFTER the glass tint: TopbarBackground lays
+        // tintMix = fillOpacity * 0.6 of backgroundColor over the wallpaper,
+        // so a bright wallpaper under a dark tint still wants light ink
+        const luma = Applet.glassBridge.backdropLumaFor(root.screenName)
+        const tintCol = Qt.color(Applet.backgroundColor)
+        const tintLuma = tintCol.r * 0.299 + tintCol.g * 0.587 + tintCol.b * 0.114
+        const tintMix = Applet.opacity * 0.6
+        const effective = luma * (1 - tintMix) + tintLuma * tintMix
+        _inkLight = effective < 0.40
+    }
     readonly property color hoverColor: lightForeground
                                        ? Qt.rgba(1, 1, 1, 0.14)
                                        : Qt.rgba(0, 0, 0, 0.09)
@@ -455,6 +488,14 @@ Window {
             collapseTimer.restart()
     }
 
+    // Anti-jitter helper (atrium trick): "12月16日" -> "00月00日",
+    // "15:44" -> "00:00". Every digit run is reserved at two-digit width, so
+    // a measured slot covers every value the pattern can take and the clock
+    // never moves between ticks (also stable across the 9日 -> 10日 jump).
+    function _maskDigits(s) {
+        return String(s).replace(/[0-9]+/g, "00")
+    }
+
     function syncBackdropBlur() {
         if (!Applet.windowTracker)
             return
@@ -462,9 +503,16 @@ Window {
         Applet.windowTracker.setWindowBlur(root, enabled, 0)
         Applet.windowTracker.setWindowBlur(screenPopupWindow,
                                            enabled && screenPopupWindow.visible, 12)
+        // tell the wallpaper-glass bridge this screen's bar rect; the bridge
+        // slices the wallpaper to exactly this strip
+        if (Applet.glassBridge && root.screenName && root.width > 0 && root.height > 0)
+            Applet.glassBridge.setScreenBar(root.screenName, root.width, root.height)
     }
 
-    Component.onCompleted: Qt.callLater(root.syncBackdropBlur)
+    Component.onCompleted: {
+        Qt.callLater(root.syncBackdropBlur)
+        Qt.callLater(root._updateInk)
+    }
     onWidthChanged: Qt.callLater(root.syncBackdropBlur)
     onHeightChanged: Qt.callLater(root.syncBackdropBlur)
     onVisibleChanged: Qt.callLater(root.syncBackdropBlur)
@@ -472,7 +520,17 @@ Window {
     Connections {
         target: Applet
         function onOpacityChanged() { Qt.callLater(root.syncBackdropBlur) }
-        function onGlassEffectChanged() { Qt.callLater(root.syncBackdropBlur) }
+        function onGlassEffectChanged() {
+            Qt.callLater(root.syncBackdropBlur)
+            Qt.callLater(root._updateInk)
+        }
+        function onForegroundColorChanged() { Qt.callLater(root._updateInk) }
+    }
+
+    // wallpaper re-sliced (startup, wallpaper change): re-derive ink
+    Connections {
+        target: Applet.glassBridge
+        function onStateChanged() { Qt.callLater(root._updateInk) }
     }
 
     Connections {
@@ -552,6 +610,11 @@ Window {
             darkTheme: root.lightForeground
             borderColor: root.borderColor
             borderOpacity: root.borderOpacity
+            // SDF wallpaper glass only makes sense where the wallpaper really
+            // sits behind the bar (top exclusive-zone layer surface)
+            wallpaperGlass: Applet.waylandSession
+            glassBridge: Applet.glassBridge
+            screenName: root.screenName
         }
 
         Item {
@@ -950,6 +1013,25 @@ Window {
                         ColorAnimation { duration: 90 }
                     }
 
+                    // hidden measurers: width of the widest value the current
+                    // date/time pattern can ever render
+                    Text {
+                        id: clockDateSlot
+                        visible: false
+                        text: root._maskDigits(Applet.dateText)
+                        font.family: root.systemFontFamily
+                        font.pixelSize: root.clockFontSize
+                        font.weight: root.clockFontWeight
+                    }
+                    Text {
+                        id: clockTimeSlot
+                        visible: false
+                        text: root._maskDigits(Applet.timeText)
+                        font.family: root.systemFontFamily
+                        font.pixelSize: root.clockFontSize
+                        font.weight: root.clockFontWeight
+                    }
+
                     Row {
                         id: clockRow
                         anchors.centerIn: parent
@@ -960,6 +1042,10 @@ Window {
                         Text {
                             visible: Applet.dateText.length > 0
                             anchors.verticalCenter: parent.verticalCenter
+                            // fixed slot: live text centers inside the reserved
+                            // width, so tick-by-tick digit changes don't move it
+                            width: clockDateSlot.width
+                            horizontalAlignment: Text.AlignHCenter
                             text: Applet.dateText
                             color: root.foreground
                             opacity: 0.84
@@ -971,6 +1057,8 @@ Window {
 
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
+                            width: clockTimeSlot.width
+                            horizontalAlignment: Text.AlignHCenter
                             text: Applet.timeText
                             color: root.foreground
                             renderType: Text.CurveRendering

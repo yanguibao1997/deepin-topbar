@@ -7,3 +7,6 @@
 *~
 .DS_Store
 .idea/
+
+# baked shader packages (generated from package/GlassBar.vert/.frag)
+package/*.qsb

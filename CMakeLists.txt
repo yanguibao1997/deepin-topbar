@@ -17,6 +17,7 @@ pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb)
 pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11 xrandr)
 pkg_check_modules(XTST REQUIRED IMPORTED_TARGET xtst)
 pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
+pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0)
 
 # Vendor wlr foreign-toplevel protocol for the Wayland (Treeland) backend.
 # Two generator passes, run at configure time (build-time custom commands
@@ -63,6 +64,8 @@ add_library(dde-topbar SHARED
     src/x11windowtracker.cpp
     src/wlwindowtracker.h
     src/wlwindowtracker.cpp
+    src/wallpaperglass.h
+    src/wallpaperglass.cpp
     src/appidentity.h
     src/appidentity.cpp
     src/chromesessionparser.h
@@ -112,6 +115,7 @@ target_link_libraries(dde-topbar PRIVATE
     PkgConfig::X11
     PkgConfig::XTST
     PkgConfig::WAYLAND_CLIENT
+    PkgConfig::GIO
     Qt6::WaylandClient
 )
 
@@ -180,4 +184,40 @@ if(BUILD_TESTING)
     )
     target_link_libraries(test-appidentity PRIVATE Qt6::Gui Qt6::Test)
     add_test(NAME appidentity COMMAND test-appidentity)
+endif()
+
+# ---------------------------------------------------------------------------
+# Liquid-glass shader packages (qsb)
+#
+# Qt 6 ShaderEffect consumes pre-compiled .qsb files, not inline GLSL. Bake
+# package/GlassBar.vert/.frag at configure time (must run after
+# ds_install_package staging above so the generated files land in
+# build/packages/org.deepin.ds.topbar and the deb install set).
+#
+# qsb ships in the qt6-shader-baker package; probe the usual system location
+# first, then a private user install (~/.local/lib/qt6-qsb/qsb).
+# ---------------------------------------------------------------------------
+find_program(QSB_TOOL qsb HINTS
+    /usr/lib/qt6/bin
+    "$ENV{HOME}/.local/lib/qt6-qsb"
+)
+if(QSB_TOOL)
+    message(STATUS "qsb shader baker: ${QSB_TOOL}")
+    foreach(glass_shader GlassBar.vert GlassBar.frag)
+        set(_qsb_src "${CMAKE_CURRENT_SOURCE_DIR}/package/${glass_shader}")
+        set(_qsb_out "${CMAKE_CURRENT_SOURCE_DIR}/package/${glass_shader}.qsb")
+        message(STATUS "Baking ${_qsb_out}")
+        execute_process(
+            COMMAND "${QSB_TOOL}" --glsl "100 es,120,330" --hlsl 50 --msl 12
+                    "${_qsb_src}" -o "${_qsb_out}"
+            RESULT_VARIABLE _qsb_rc
+        )
+        if(NOT _qsb_rc EQUAL 0)
+            message(FATAL_ERROR "qsb failed for ${glass_shader} (rc=${_qsb_rc})")
+        endif()
+    endforeach()
+else()
+    message(FATAL_ERROR
+        "qsb not found: install qt6-shader-baker (or drop the binary in "
+        "~/.local/lib/qt6-qsb/qsb) — GlassBar.qml needs the baked .qsb files")
 endif()

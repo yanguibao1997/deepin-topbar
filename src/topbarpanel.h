@@ -7,9 +7,11 @@
 #include "panel.h"
 #include "statusnotifierclient.h"
 #include "systemstatus.h"
+#include "wallpaperglass.h"
 #include "windowtracker.h"
 
 #include <QDate>
+#include <QGuiApplication>
 #include <QHash>
 #include <QString>
 #include <QStringList>
@@ -49,6 +51,8 @@ class TopbarPanel final : public DPanel
     Q_PROPERTY(ChromiumTabProvider *chromiumTabProvider READ chromiumTabProvider CONSTANT FINAL)
     Q_PROPERTY(SystemStatus *systemStatus READ systemStatus CONSTANT FINAL)
     Q_PROPERTY(StatusNotifierClient *trayClient READ trayClient CONSTANT FINAL)
+    Q_PROPERTY(WallpaperGlass *glassBridge READ glassBridge CONSTANT FINAL)
+    Q_PROPERTY(bool waylandSession READ waylandSession CONSTANT FINAL)
 
     Q_PROPERTY(QString timeText READ timeText NOTIFY clockChanged FINAL)
     Q_PROPERTY(QString dateText READ dateText NOTIFY clockChanged FINAL)
@@ -87,6 +91,11 @@ public:
     ChromiumTabProvider *chromiumTabProvider() const { return m_chromiumTabProvider; }
     SystemStatus *systemStatus() const { return m_systemStatus; }
     StatusNotifierClient *trayClient() const { return m_trayClient; }
+    WallpaperGlass *glassBridge() const { return m_glassBridge; }
+    bool waylandSession() const
+    {
+        return QGuiApplication::platformName() != QLatin1String("xcb");
+    }
 
     QString timeText() const { return m_timeText; }
     QString dateText() const { return m_dateText; }
@@ -159,6 +168,7 @@ private:
     ChromiumTabProvider *m_chromiumTabProvider = nullptr;
     SystemStatus *m_systemStatus = nullptr;
     StatusNotifierClient *m_trayClient = nullptr;
+    WallpaperGlass *m_glassBridge = nullptr;
     QTimer m_clockTimer;
     QTimer m_configSaveTimer;
     QHash<QString, QVariant> m_pendingConfig;

@@ -70,6 +70,9 @@ TopbarPanel::TopbarPanel(QObject *parent)
     m_chromiumTabProvider = new ChromiumTabProvider(m_windowTracker, this);
     m_systemStatus = new SystemStatus(this);
     m_trayClient = new StatusNotifierClient(this);
+    // Backdrop provider for the wallpaper glass shader (Wayland sessions;
+    // on X11 the wallpaper does not reliably sit behind the bar).
+    m_glassBridge = new WallpaperGlass(this);
 
     m_clockTimer.setSingleShot(true);
     m_configSaveTimer.setSingleShot(true);
